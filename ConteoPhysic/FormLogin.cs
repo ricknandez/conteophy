@@ -4,10 +4,13 @@ using System.Data;
 using System.Data.SqlClient;
 using System.DirectoryServices.AccountManagement;
 using System.Windows.Forms;
+using MaterialSkin;
+using MaterialSkin.Controls;
+using System.Drawing;
 
 namespace ConteoPhysic
 {
-    public partial class FormLogin : Form
+    public partial class FormLogin : MaterialForm
     {
         readonly string _cs = ConfigurationManager
             .ConnectionStrings["DBConnectionString"].ConnectionString;
@@ -16,8 +19,47 @@ namespace ConteoPhysic
         {
             InitializeComponent();
             txtPass.UseSystemPasswordChar = true;
-        }
 
+            var manager = MaterialSkinManager.Instance;
+            manager.EnforceBackcolorOnAllComponents = true;   // asegura que respete el backcolor
+            manager.AddFormToManage(this);
+            manager.Theme = MaterialSkinManager.Themes.LIGHT;
+
+            // Tu verde exacto:
+            var primary = Color.FromArgb(119, 189, 27);              // #77BD1B
+            // tonos derivados para app bar y estados
+            var darkPrimary = ControlPaint.Dark(primary, 0.15f);    // ~15% más oscuro
+            var lightPrimary = ControlPaint.Light(primary, 0.35f);   // ~35% más claro
+            var accent = primary; // puedes usar el mismo como acento
+
+            // Si tu versión de MaterialSkin.2 soporta ColorScheme con Color:
+            manager.ColorScheme = new ColorScheme(
+                primary,      // Primary
+                darkPrimary,  // DarkPrimary (barra superior)
+                lightPrimary, // LightPrimary
+                accent,       // Accent
+                TextShade.WHITE);
+
+
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.Sizable = false;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.Text = "Iniciar sesión";
+            // -------------------------------------------
+
+            // Ajustes visuales de tus controles actuales
+            txtPass.UseSystemPasswordChar = true;
+
+            // Texto blanco en labels
+            label1.ForeColor = Color.Black;
+            label2.ForeColor = Color.Black;
+
+            // Fondo general ligeramente más oscuro para contraste
+            this.BackColor = darkPrimary; // app bar + fondo en la misma gama
+        }
+        
         private void btnLogin_Click(object sender, EventArgs e)
         {
             var user = txtUser.Text.Trim();
@@ -28,13 +70,21 @@ namespace ConteoPhysic
                 MessageBox.Show("Ingresa usuario y contraseña.");
                 return;
             }
+            //ACTIVAR EN CUANTO SE ACABE EL DESARROLLO    
+
+
 
             // 1) Validar con Active Directory
-            if (!ValidateAdLogin(user, pass))
-            {
-                MessageBox.Show("Usuario o contraseña incorrectos (Active Directory).");
-                return;
-            }
+            //  if (!ValidateAdLogin(user, pass))
+            //   {
+            //   MessageBox.Show("Usuario o contraseña incorrectos (Active Directory).");
+            //  return;
+            // }
+
+
+
+
+
 
             try
             {
