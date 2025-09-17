@@ -4,7 +4,7 @@ using System.Data;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace ConteoPhysic 
+namespace ConteoPhysic // <-- ajusta si tu namespace es otro
 {
     public partial class ucConteoLogico : UserControl
     {
@@ -17,15 +17,18 @@ namespace ConteoPhysic
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         };
 
-        private readonly Button btnCargarLogico = new Button { Text = "Cargar Lógico" };
-        private readonly Button btnCopiarAViewer = new Button { Text = "Copiar a VIEWER" };
-        private readonly Button btnLimpiarViewer = new Button { Text = "Limpiar VIEWER" };
+        private readonly Button btnVerAE = new Button { Text = "Ver AE_ListarLotes" };
+        private readonly Button btnCopiarViewer = new Button { Text = "Copiar a AE_ListarLotesVIEWER" };
+        private readonly Button btnLimpiarView = new Button { Text = "Limpiar VIEWER" };
         private readonly Button btnVerViewer = new Button { Text = "Ver VIEWER" };
+
+        private const string AE_TABLA = "dbo.AE_ListarLotes";
+        private const string VIEWER_TAB = "dbo.AE_ListarLotesVIEWER";
 
         public ucConteoLogico()
         {
             var cs = ConfigurationManager.ConnectionStrings["DBConnectionString"].ConnectionString;
-            _db = new DataAccess(cs);
+            _db = new DataAccess(cs); // tu DataAccess  :contentReference[oaicite:2]{index=2}
 
             var top = new FlowLayoutPanel
             {
@@ -36,59 +39,52 @@ namespace ConteoPhysic
                 Padding = new Padding(8)
             };
 
-            top.Controls.AddRange(new Control[]
-            {
-                btnCargarLogico, btnCopiarAViewer, btnLimpiarViewer, btnVerViewer
-            });
+            top.Controls.AddRange(new Control[] { btnVerAE, btnCopiarViewer, btnLimpiarView, btnVerViewer });
 
             Controls.Add(dgv);
             Controls.Add(top);
 
-            btnCargarLogico.Click += async (s, e) => await CargarLogicoAsync();
-            btnCopiarAViewer.Click += async (s, e) => await CopiarAViewerAsync();
-            btnLimpiarViewer.Click += async (s, e) => await LimpiarViewerAsync();
+            btnVerAE.Click += async (s, e) => await VerAEAsync();
             btnVerViewer.Click += async (s, e) => await VerViewerAsync();
+            btnCopiarViewer.Click += async (s, e) => await CopiarAViewerAsync();
+            btnLimpiarView.Click += async (s, e) => await LimpiarViewerAsync();
         }
 
-        private async Task CargarLogicoAsync()
+        private async Task VerAEAsync()
         {
-            string sql = @"SELECT * FROM GPI_Conteologico";
+            string sql = $"SELECT * FROM {AE_TABLA}";
             dgv.DataSource = await _db.QueryAsync(sql);
         }
 
         private async Task VerViewerAsync()
         {
-            string sql = @"
-IF OBJECT_ID('dbo.GPI_ConteoLogicoVIEWER','U') IS NULL
-BEGIN
-    SELECT TOP 0 * FROM GPI_Conteologico; -- solo para devolver esquema vacío
-END
+            string sql = $@"
+IF OBJECT_ID('{VIEWER_TAB}','U') IS NULL
+    SELECT TOP 0 * FROM {AE_TABLA};
 ELSE
-BEGIN
-    SELECT * FROM GPI_ConteoLogicoVIEWER;
-END";
+    SELECT * FROM {VIEWER_TAB};";
             dgv.DataSource = await _db.QueryAsync(sql);
         }
 
         private async Task CopiarAViewerAsync()
         {
-            string sql = @"
-IF OBJECT_ID('dbo.GPI_ConteoLogicoVIEWER','U') IS NULL
+            string sql = $@"
+IF OBJECT_ID('{VIEWER_TAB}','U') IS NULL
 BEGIN
-    SELECT TOP 0 * INTO GPI_ConteoLogicoVIEWER FROM GPI_Conteologico;
+    SELECT TOP 0 * INTO {VIEWER_TAB} FROM {AE_TABLA};
 END;
 
-TRUNCATE TABLE GPI_ConteoLogicoVIEWER;
-INSERT INTO GPI_ConteoLogicoVIEWER SELECT * FROM GPI_Conteologico;";
+TRUNCATE TABLE {VIEWER_TAB};
+INSERT INTO {VIEWER_TAB} SELECT * FROM {AE_TABLA};";
             await _db.ExecAsync(sql);
-            MessageBox.Show("Copia realizada a GPI_ConteoLogicoVIEWER.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Copia realizada a AE_ListarLotesVIEWER.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private async Task LimpiarViewerAsync()
         {
-            string sql = @"
-IF OBJECT_ID('dbo.GPI_ConteoLogicoVIEWER','U') IS NOT NULL
-    TRUNCATE TABLE GPI_ConteoLogicoVIEWER;";
+            string sql = $@"
+IF OBJECT_ID('{VIEWER_TAB}','U') IS NOT NULL
+    TRUNCATE TABLE {VIEWER_TAB};";
             await _db.ExecAsync(sql);
             MessageBox.Show("VIEWER limpiado.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }

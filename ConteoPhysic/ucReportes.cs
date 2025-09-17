@@ -5,27 +5,34 @@ using System.Data.SqlClient;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace ConteoPhysic 
+namespace ConteoPhysic // <-- ajusta si tu namespace es otro
 {
     public partial class ucReportes : UserControl
     {
         private readonly DataAccess _db;
+        private bool _isInitializing = false;
+
 
         private readonly ComboBox cboConteo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-        private readonly ComboBox cboTipo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
+        private readonly ComboBox cboTipo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 380 };
         private readonly Button btnGenerar = new Button { Text = "Generar" };
         private readonly DataGridView dgv = new DataGridView
         {
             Dock = DockStyle.Fill,
             ReadOnly = true,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
+
         };
 
-        // Si tus columnas LÓGICAS tienen otros nombres, cámbialas aquí:
-        private const string LOG_Item = "Item";
-        private const string LOG_Almacen = "Almacen";
-        private const string LOG_Localidad = "Localidad";
-        private const string LOG_Cantidad = "Cantidad";
+        // --- Vista lógica principal ---
+        private const string AE_TABLA = "dbo.AE_ListarLotes";
+        private const string AE_ID_ITEM = "ID Item";
+        private const string AE_NOMBRE = "Nombre Artículo";
+        private const string AE_UM = "U.M.";
+        private const string AE_ALMACEN = "Almacén";
+        private const string AE_LOCALIDAD = "Localidad";
+        private const string AE_LOTE = "Lote";
+        private const string AE_CANTIDAD = "Cantidad";
 
         public ucReportes()
         {
@@ -52,27 +59,41 @@ namespace ConteoPhysic
 
             Load += async (s, e) => await InitAsync();
             btnGenerar.Click += async (s, e) => await GenerarAsync();
+            dgv.DataBindingComplete += (s, e) => ColorizeRows();
+
         }
 
         private async Task InitAsync()
         {
-            // Llenar el combo de Conteos
-            string sql = @"
-SELECT ConteoID,
-       Descripcion + ' [' + CONVERT(varchar(10), ConteoFechaInicio, 120) + ']' AS T
-FROM GPI_Conteos
-ORDER BY ConteoID DESC;";
-            var dt = await _db.QueryAsync(sql);
+            _isInitializing = true;
+
+            // 1) Cargar Conteos
+            var dt = await _db.QueryAsync(@"
+            SELECT ConteoID,
+                   Descripcion + ' [' + CONVERT(varchar(10), ConteoFechaInicio, 120) + ']' AS T
+            FROM GPI_Conteos
+            ORDER BY ConteoID DESC;");
             cboConteo.DataSource = dt;
             cboConteo.DisplayMember = "T";
             cboConteo.ValueMember = "ConteoID";
 
-            // Tipos de reporte
+            // 2) Seleccionar activo si lo hay
+            var dtActivo = await _db.QueryAsync("SELECT TOP 1 ConteoID FROM GPI_Conteos WHERE Activo=1 ORDER BY ConteoID DESC");
+            if (dtActivo.Rows.Count > 0)
+                cboConteo.SelectedValue = Convert.ToInt32(dtActivo.Rows[0]["ConteoID"]);
+
+
             cboTipo.Items.Clear();
-            cboTipo.Items.Add("A) Conteo (resumen por almacén/localidad/item)");
+            cboTipo.Items.Add("A) Conteo (resumen por almacén/localidad/item/lote)");
             cboTipo.Items.Add("B) Hallazgos");
-            cboTipo.Items.Add("C) Físico vs Lógico (diferencias)");
-            cboTipo.SelectedIndex = 0;
+            cboTipo.Items.Add("C) Consolidado (OK → HALLAZGO → FALTANTE → SOBRANTE)"); // << cambio: usar consolidado
+            cboTipo.SelectedIndex = 2;
+
+
+            _isInitializing = false;
+
+            // 4) Generar automáticamente ya con todo listo
+            await GenerarAsync();
         }
 
         private async Task GenerarAsync()
@@ -89,74 +110,77 @@ ORDER BY ConteoID DESC;";
             {
                 case 0: await ReporteConteoAsync(conteoId); break;
                 case 1: await ReporteHallazgosAsync(conteoId); break;
-                case 2: await ReporteFisicoVsLogicoAsync(conteoId); break;
+                case 2: await ReporteFisicoVsAEAsync(conteoId); break;
                 default: MessageBox.Show("Selecciona un tipo de reporte.", "Aviso"); break;
+            }
+            // Consolidado: OK -> HALLAZGO -> FALTANTE -> SOBRANTE
+            dgv.DataSource = await _db.QueryProcAsync(
+            "dbo.usp_Reporte_Consolidado_ItemLote_AsOf",
+                new SqlParameter("@ConteoID", conteoId),
+                new SqlParameter("@AsOf", "FIN") // o "INICIO"
+            );
+            dgv.AutoGenerateColumns = true;
+           // dgv.DataSource = dt;
+
+        }
+
+
+        // A) Resumen físico
+        private async Task ReporteConteoAsync(int conteoId)
+        {
+            dgv.DataSource = await _db.QueryAsync(
+              "EXEC dbo.usp_Reporte_ConteoResumen @ConteoID",
+              new SqlParameter("@ConteoID", conteoId));
+        }
+
+
+        // B) Hallazgos
+        private async Task ReporteHallazgosAsync(int conteoId)
+        {
+            dgv.DataSource = await _db.QueryAsync(
+    "EXEC dbo.usp_Reporte_Hallazgos_Union @ConteoID",
+  new SqlParameter("@ConteoID", conteoId));
+
+        }
+
+        // C) Físico vs AE_ListarLotes
+        private async Task ReporteFisicoVsAEAsync(int conteoId)
+        {
+            var dt = await _db.QueryAsync(
+      "EXEC dbo.usp_Reporte_FisicoVsAE_ItemLote_AsOf @ConteoID = @ConteoID, @AsOf = @AsOf",
+      new SqlParameter("@ConteoID", conteoId),
+      new SqlParameter("@AsOf", "FIN") // o "INICIO"
+
+         );
+            dgv.AutoGenerateColumns = true;   // por si tenías columnas fijas
+            dgv.DataSource = dt;
+        }
+        private void ColorizeRows()
+        {
+            if (!dgv.Columns.Contains("Estado")) return;
+
+            foreach (DataGridViewRow r in dgv.Rows)
+            {
+                var estado = (r.Cells["Estado"].Value ?? "").ToString().ToUpperInvariant();
+
+                if (estado == "OK")
+                {
+                    r.DefaultCellStyle.BackColor = System.Drawing.Color.Honeydew;    // VERDE
+                    r.DefaultCellStyle.ForeColor = System.Drawing.Color.DarkGreen;
+                }
+                else if (estado == "FALTANTE")
+                {
+                    r.DefaultCellStyle.BackColor = System.Drawing.Color.MistyRose;   // ROJO
+                    r.DefaultCellStyle.ForeColor = System.Drawing.Color.Maroon;
+                }
+                else if (estado == "HALLAZGO")
+                {
+                    r.DefaultCellStyle.BackColor = System.Drawing.Color.Gainsboro;   // GRIS
+                    r.DefaultCellStyle.ForeColor = System.Drawing.Color.DimGray;
+                }
             }
         }
 
-        private async Task ReporteConteoAsync(int conteoId)
-        {
-            string sql = @"
-SELECT
-    f.Almacen,
-    f.Localidad,
-    f.Item,
-    SUM(f.Cantidad) AS CantidadFisica,
-    COUNT(*)       AS Registros
-FROM GPI_ConteoFisico f
-WHERE f.ConteoID = @ConteoID
-GROUP BY f.Almacen, f.Localidad, f.Item
-ORDER BY f.Almacen, f.Localidad, f.Item;";
-            dgv.DataSource = await _db.QueryAsync(sql, new SqlParameter("@ConteoID", conteoId));
-        }
 
-        private async Task ReporteHallazgosAsync(int conteoId)
-        {
-            string sql = @"
-SELECT
-    h.Almacen,
-    h.Localidad,
-    h.Item,
-    h.Cantidad,
-    h.Registro,
-    h.UsuarioID,
-    h.Detalle
-FROM GPI_ConteoFisHallazgo h
-WHERE h.ConteoID = @ConteoID
-ORDER BY h.Almacen, h.Localidad, h.Item;";
-            dgv.DataSource = await _db.QueryAsync(sql, new SqlParameter("@ConteoID", conteoId));
-        }
-
-        private async Task ReporteFisicoVsLogicoAsync(int conteoId)
-        {
-            // Usa los alias constantes por si tus nombres cambian
-            string sql = $@"
-WITH Fisico AS (
-    SELECT Item, Almacen, Localidad, SUM(Cantidad) AS CantidadFisica
-    FROM GPI_ConteoFisico
-    WHERE ConteoID = @ConteoID
-    GROUP BY Item, Almacen, Localidad
-),
-Logico AS (
-    SELECT [{LOG_Item}] AS Item,
-           [{LOG_Almacen}] AS Almacen,
-           [{LOG_Localidad}] AS Localidad,
-           SUM([{LOG_Cantidad}]) AS CantidadLogica
-    FROM GPI_Conteologico
-    GROUP BY [{LOG_Item}], [{LOG_Almacen}], [{LOG_Localidad}]
-)
-SELECT 
-    COALESCE(F.Item, L.Item) AS Item,
-    COALESCE(F.Almacen, L.Almacen) AS Almacen,
-    COALESCE(F.Localidad, L.Localidad) AS Localidad,
-    ISNULL(F.CantidadFisica, 0) AS CantidadFisica,
-    ISNULL(L.CantidadLogica, 0) AS CantidadLogica,
-    ISNULL(F.CantidadFisica, 0) - ISNULL(L.CantidadLogica, 0) AS Diferencia
-FROM Fisico F
-FULL OUTER JOIN Logico L
-    ON F.Item = L.Item AND F.Almacen = L.Almacen AND F.Localidad = L.Localidad
-ORDER BY Item, Almacen, Localidad;";
-            dgv.DataSource = await _db.QueryAsync(sql, new SqlParameter("@ConteoID", conteoId));
-        }
     }
 }

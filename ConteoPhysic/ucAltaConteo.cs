@@ -11,11 +11,9 @@ namespace ConteoPhysic
     {
         private readonly DataAccess _db;
 
-        // Estado de edición
         private int? _selectedConteoId = null;
         private bool _gridConfigured = false;
 
-        // Controles UI
         private readonly TextBox txtDescripcion = new TextBox() { Width = 260 };
         private readonly DateTimePicker dtpInicio = new DateTimePicker();
         private readonly DateTimePicker dtpFin = new DateTimePicker();
@@ -39,9 +37,8 @@ namespace ConteoPhysic
         public ucAltaConteo()
         {
             var cs = ConfigurationManager.ConnectionStrings["DBConnectionString"].ConnectionString;
-            _db = new DataAccess(cs); // Tu clase DataAccess. :contentReference[oaicite:1]{index=1}
+            _db = new DataAccess(cs); 
 
-            // Top bar
             var barra = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -84,7 +81,6 @@ namespace ConteoPhysic
             dgvConteos.CellValueChanged += async (s, e) => await Grid_CellValueChangedAsync(s, e);
         }
 
-        // Inicializa valores por defecto y carga grid
         private async Task InitAsync()
         {
             dtpInicio.Value = DateTime.Now;
@@ -105,7 +101,9 @@ namespace ConteoPhysic
                 _gridConfigured = true;
             }
 
-            dgvConteos.DataSource = dt;
+           // dgvConteos.DataSource = dt;
+            dgvConteos.DataSource = await _db.QueryAsync("EXEC usp_Conteos_List");
+
         }
 
         private void ConfigurarGrid(DataTable dt)
@@ -165,7 +163,6 @@ namespace ConteoPhysic
             dgvConteos.Columns.Add(colActivo);
         }
 
-        // Guarda: inserta o actualiza según _selectedConteoId
         private async Task GuardarAsync()
         {
             try
@@ -178,49 +175,39 @@ namespace ConteoPhysic
 
                 if (_selectedConteoId == null)
                 {
-                    // INSERT con retorno de ID y regla de activar único
-                    string sqlInsert = @"
-IF (@Activo = 1) UPDATE GPI_Conteos SET Activo = 0;
-INSERT INTO GPI_Conteos (ConteoFechaInicio, ConteoFechaFin, Descripcion, Activo)
-OUTPUT INSERTED.ConteoID
-VALUES (@Ini, @Fin, @Desc, @Activo);";
-
-                    var newIdObj = await _db.ScalarAsync(sqlInsert,
-                        new SqlParameter("@Ini", dtpInicio.Value),
-                        new SqlParameter("@Fin", dtpFin.Value),
-                        new SqlParameter("@Desc", txtDescripcion.Text),
-                        new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0)
+                    var newIdObj = await _db.ScalarAsync(
+                      "EXEC usp_Conteos_Insert @ConteoFechaInicio,@ConteoFechaFin,@Descripcion,@Activo",
+                      new SqlParameter("@ConteoFechaInicio", dtpInicio.Value),
+                      new SqlParameter("@ConteoFechaFin", dtpFin.Value),
+                      new SqlParameter("@Descripcion", txtDescripcion.Text),
+                      new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0)
                     );
+
+
 
                     // Opcional: podrías usar el newId si quisieras re-seleccionar
                     // int newId = Convert.ToInt32(newIdObj);
 
                     await CargarGridAsync();
-                    LimpiarInputs(); // ← evita duplicaciones
+                    LimpiarInputs(); 
                     MessageBox.Show("Conteo creado.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
-                    // UPDATE con regla de activar único
-                    string sqlUpdate = @"
-IF (@Activo = 1) UPDATE GPI_Conteos SET Activo = 0 WHERE ConteoID <> @Id;
-UPDATE GPI_Conteos
-   SET ConteoFechaInicio = @Ini,
-       ConteoFechaFin   = @Fin,
-       Descripcion      = @Desc,
-       Activo           = @Activo
- WHERE ConteoID        = @Id;";
+                    // UPDATE
+                    await _db.ExecAsync(
+                        "EXEC usp_Conteos_Update @ConteoID,@ConteoFechaInicio,@ConteoFechaFin,@Descripcion,@Activo",
+                        new SqlParameter("@ConteoID", _selectedConteoId.Value),
+                        new SqlParameter("@ConteoFechaInicio", dtpInicio.Value),
+                        new SqlParameter("@ConteoFechaFin", dtpFin.Value),
+                        new SqlParameter("@Descripcion", txtDescripcion.Text),
+                        new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0)
+                      );
 
-                    await _db.ExecAsync(sqlUpdate,
-                        new SqlParameter("@Ini", dtpInicio.Value),
-                        new SqlParameter("@Fin", dtpFin.Value),
-                        new SqlParameter("@Desc", txtDescripcion.Text),
-                        new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0),
-                        new SqlParameter("@Id", _selectedConteoId.Value)
-                    );
+
 
                     await CargarGridAsync();
-                    LimpiarInputs(); // ← deja listo para alta nueva
+                    LimpiarInputs(); 
                     MessageBox.Show("Conteo actualizado.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
@@ -230,7 +217,6 @@ UPDATE GPI_Conteos
             }
         }
 
-        // Carga inputs desde la fila seleccionada
         private void CargarInputsDeSeleccion()
         {
             if (dgvConteos.CurrentRow == null || dgvConteos.CurrentRow.DataBoundItem == null)
@@ -244,7 +230,6 @@ UPDATE GPI_Conteos
                 _selectedConteoId = Convert.ToInt32(rowView["ConteoID"]);
                 lblId.Text = $"ID: {_selectedConteoId}";
 
-                // Maneja posibles NULLs
                 if (rowView["ConteoFechaInicio"] != DBNull.Value)
                     dtpInicio.Value = Convert.ToDateTime(rowView["ConteoFechaInicio"]);
                 if (rowView["ConteoFechaFin"] != DBNull.Value)
@@ -259,11 +244,11 @@ UPDATE GPI_Conteos
             }
             catch
             {
-                // Ignora conversiones si hay tipos inesperados
+
+
             }
         }
 
-        // Limpia inputs para “nuevo”
         private void LimpiarInputs()
         {
             _selectedConteoId = null;
@@ -273,11 +258,9 @@ UPDATE GPI_Conteos
             dtpInicio.Value = DateTime.Now;
             dtpFin.Value = DateTime.Now;
 
-            // Des-seleccionar en el grid
             dgvConteos.ClearSelection();
         }
 
-        // Maneja cambios de checkbox 'Activo' en el grid
         private async Task Grid_CellValueChangedAsync(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0) return;
@@ -297,20 +280,20 @@ UPDATE GPI_Conteos
             {
                 if (nuevoValor)
                 {
-                    // Activar este y desactivar los demás
-                    string sql = @"
-UPDATE GPI_Conteos SET Activo = 0 WHERE Activo = 1 AND ConteoID <> @Id;
-UPDATE GPI_Conteos SET Activo = 1 WHERE ConteoID = @Id;";
-                    await _db.ExecAsync(sql, new SqlParameter("@Id", conteoId));
+                   
+                    await _db.ExecAsync("EXEC usp_Conteos_SetActivo @ConteoID,@Activo",
+                      new SqlParameter("@ConteoID", conteoId),
+                      new SqlParameter("@Activo", nuevoValor ? 1 : 0)
+                    );
                 }
                 else
                 {
-                    // Desactivar solo este (permite 0 activos si el usuario lo decide)
-                    string sql = @"UPDATE GPI_Conteos SET Activo = 0 WHERE ConteoID = @Id;";
-                    await _db.ExecAsync(sql, new SqlParameter("@Id", conteoId));
+                    await _db.ExecAsync("EXEC usp_Conteos_SetActivo @ConteoID,@Activo",
+                      new SqlParameter("@ConteoID", conteoId),
+                      new SqlParameter("@Activo", nuevoValor ? 1 : 0)
+                    );
                 }
 
-                // Refrescar y re-seleccionar la fila tocada
                 int idToReselect = conteoId;
                 await CargarGridAsync();
                 ReselectById(idToReselect);
@@ -318,7 +301,6 @@ UPDATE GPI_Conteos SET Activo = 1 WHERE ConteoID = @Id;";
             catch (Exception ex)
             {
                 MessageBox.Show("No se pudo actualizar el estado Activo: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                // Revertir visualmente
                 await CargarGridAsync();
             }
         }
