@@ -5,72 +5,28 @@ using System.Data.SqlClient;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace ConteoPhysic 
+namespace ConteoPhysic
 {
     public partial class ucAltaConteo : UserControl
     {
         private readonly DataAccess _db;
-
         private int? _selectedConteoId = null;
         private bool _gridConfigured = false;
 
-        private readonly TextBox txtDescripcion = new TextBox() { Width = 260 };
-        private readonly DateTimePicker dtpInicio = new DateTimePicker();
-        private readonly DateTimePicker dtpFin = new DateTimePicker();
-        private readonly CheckBox chkActivo = new CheckBox() { Text = "Activo", AutoSize = true };
-        private readonly Button btnGuardar = new Button() { Text = "Guardar" };
-        private readonly Button btnNuevo = new Button() { Text = "Nuevo" };
-        private readonly Button btnRefrescar = new Button() { Text = "Refrescar" };
-        private readonly Label lblId = new Label() { AutoSize = true, Padding = new Padding(8, 10, 0, 0), Text = "ID: (nuevo)" };
-
-        private readonly DataGridView dgvConteos = new DataGridView()
-        {
-            Dock = DockStyle.Fill,
-            ReadOnly = false,
-            AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false,
-            AutoGenerateColumns = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            MultiSelect = false
-        };
-
         public ucAltaConteo()
         {
+            InitializeComponent();
+
             var cs = ConfigurationManager.ConnectionStrings["DBConnectionString"].ConnectionString;
-            _db = new DataAccess(cs); 
-
-            var barra = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                Height = 84,
-                WrapContents = false,
-                AutoScroll = true,
-                Padding = new Padding(8)
-            };
-
-            barra.Controls.Add(new Label { Text = "Descripción:", AutoSize = true, Padding = new Padding(0, 10, 8, 0) });
-            barra.Controls.Add(txtDescripcion);
-
-            barra.Controls.Add(new Label { Text = "Inicio:", AutoSize = true, Padding = new Padding(16, 10, 8, 0) });
-            barra.Controls.Add(dtpInicio);
-
-            barra.Controls.Add(new Label { Text = "Fin:", AutoSize = true, Padding = new Padding(16, 10, 8, 0) });
-            barra.Controls.Add(dtpFin);
-
-            barra.Controls.Add(chkActivo);
-            barra.Controls.Add(btnGuardar);
-            barra.Controls.Add(btnNuevo);
-            barra.Controls.Add(btnRefrescar);
-            barra.Controls.Add(lblId);
-
-            Controls.Add(dgvConteos);
-            Controls.Add(barra);
+            _db = new DataAccess(cs);
 
             // Eventos
             Load += async (s, e) => await InitAsync();
-            btnGuardar.Click += async (s, e) => await GuardarAsync();
+
             btnRefrescar.Click += async (s, e) => await CargarGridAsync();
-            btnNuevo.Click += (s, e) => LimpiarInputs();
+            btnGuardarCambios.Click += async (s, e) => await GuardarCambiosAsync();
+            btnCrear.Click += async (s, e) => await CrearConteoAsync();
+            btnFinalizar.Click += async (s, e) => await FinalizarConteoAsync();
 
             dgvConteos.SelectionChanged += (s, e) => CargarInputsDeSeleccion();
             dgvConteos.CurrentCellDirtyStateChanged += (s, e) =>
@@ -83,170 +39,198 @@ namespace ConteoPhysic
 
         private async Task InitAsync()
         {
-            dtpInicio.Value = DateTime.Now;
-            dtpFin.Value = DateTime.Now;
             await CargarGridAsync();
+            LimpiarInputs();
         }
 
         private async Task CargarGridAsync()
         {
-            string sql = @"SELECT ConteoID, ConteoFechaInicio, ConteoFechaFin, Descripcion, Activo
-                           FROM GPI_Conteos
-                           ORDER BY ConteoID DESC;";
-            var dt = await _db.QueryAsync(sql);
+            // Si quieres mantener tu SP listo:
+            var dt = await _db.QueryAsync("EXEC usp_Conteos_List");
 
             if (!_gridConfigured)
             {
                 ConfigurarGrid(dt);
                 _gridConfigured = true;
             }
-
-           // dgvConteos.DataSource = dt;
-            dgvConteos.DataSource = await _db.QueryAsync("EXEC usp_Conteos_List");
-
+            dgvConteos.DataSource = dt;
         }
 
         private void ConfigurarGrid(DataTable dt)
         {
             dgvConteos.Columns.Clear();
 
-            var colId = new DataGridViewTextBoxColumn
+            dgvConteos.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = "ConteoID",
                 DataPropertyName = "ConteoID",
                 ReadOnly = true,
                 Width = 80,
                 Name = "ConteoID"
-            };
-            dgvConteos.Columns.Add(colId);
+            });
 
-            var colIni = new DataGridViewTextBoxColumn
+            dgvConteos.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = "Inicio",
                 DataPropertyName = "ConteoFechaInicio",
                 ReadOnly = true,
-                Width = 140,
+                Width = 160,
                 Name = "ConteoFechaInicio",
                 DefaultCellStyle = { Format = "yyyy-MM-dd HH:mm" }
-            };
-            dgvConteos.Columns.Add(colIni);
+            });
 
-            var colFin = new DataGridViewTextBoxColumn
+            dgvConteos.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = "Fin",
                 DataPropertyName = "ConteoFechaFin",
                 ReadOnly = true,
-                Width = 140,
+                Width = 160,
                 Name = "ConteoFechaFin",
                 DefaultCellStyle = { Format = "yyyy-MM-dd HH:mm" }
-            };
-            dgvConteos.Columns.Add(colFin);
+            });
 
-            var colDesc = new DataGridViewTextBoxColumn
+            dgvConteos.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = "Descripción",
                 DataPropertyName = "Descripcion",
                 ReadOnly = true,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
                 Name = "Descripcion"
-            };
-            dgvConteos.Columns.Add(colDesc);
+            });
 
-            var colActivo = new DataGridViewCheckBoxColumn
+            dgvConteos.Columns.Add(new DataGridViewCheckBoxColumn
             {
                 HeaderText = "Activo",
                 DataPropertyName = "Activo",
                 ThreeState = false,
                 Width = 70,
                 Name = "Activo"
-            };
-            dgvConteos.Columns.Add(colActivo);
+            });
         }
 
-        private async Task GuardarAsync()
+        // --- NUEVO FLUJO ---
+
+        // 1) Crear conteo: FechaInicio = NOW, FechaFin = NULL, Activo = (chk)
+        private async Task CrearConteoAsync()
         {
             try
             {
-                if (dtpFin.Value < dtpInicio.Value)
-                {
-                    MessageBox.Show("La fecha Fin no puede ser menor que Inicio.", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
+                var desc = string.IsNullOrWhiteSpace(txtDescripcion.Text)
+                    ? $"Conteo {DateTime.Now:yyyy-MM-dd HH:mm}"
+                    : txtDescripcion.Text;
 
-                if (_selectedConteoId == null)
-                {
-                    var newIdObj = await _db.ScalarAsync(
-                      "EXEC usp_Conteos_Insert @ConteoFechaInicio,@ConteoFechaFin,@Descripcion,@Activo",
-                      new SqlParameter("@ConteoFechaInicio", dtpInicio.Value),
-                      new SqlParameter("@ConteoFechaFin", dtpFin.Value),
-                      new SqlParameter("@Descripcion", txtDescripcion.Text),
-                      new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0)
-                    );
+                // dbo.usp_Conteos_Crear  -> SELECT ConteoID al final
+                var newIdObj = await _db.ScalarProcAsync(
+                    "dbo.usp_Conteos_Crear",
+                    new SqlParameter("@Descripcion", SqlDbType.VarChar, 200) { Value = desc },
+                    new SqlParameter("@Activar", SqlDbType.Bit) { Value = chkActivoUI.Checked ? 1 : 0 }
+                );
 
+                int newId = Convert.ToInt32(newIdObj);
 
-
-                    // Opcional: podrías usar el newId si quisieras re-seleccionar
-                    // int newId = Convert.ToInt32(newIdObj);
-
-                    await CargarGridAsync();
-                    LimpiarInputs(); 
-                    MessageBox.Show("Conteo creado.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                else
-                {
-                    // UPDATE
-                    await _db.ExecAsync(
-                        "EXEC usp_Conteos_Update @ConteoID,@ConteoFechaInicio,@ConteoFechaFin,@Descripcion,@Activo",
-                        new SqlParameter("@ConteoID", _selectedConteoId.Value),
-                        new SqlParameter("@ConteoFechaInicio", dtpInicio.Value),
-                        new SqlParameter("@ConteoFechaFin", dtpFin.Value),
-                        new SqlParameter("@Descripcion", txtDescripcion.Text),
-                        new SqlParameter("@Activo", chkActivo.Checked ? 1 : 0)
-                      );
-
-
-
-                    await CargarGridAsync();
-                    LimpiarInputs(); 
-                    MessageBox.Show("Conteo actualizado.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                await CargarGridAsync();
+                ReselectById(newId);
+                MessageBox.Show("Conteo creado con fecha de inicio.", "OK",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al guardar: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Error al crear conteo: " + ex.Message, "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
+
+
+
+        // 2) Finalizar conteo: FechaFin = NOW (y opcionalmente Activo = 0)
+        private async Task FinalizarConteoAsync()
+        {
+            if (_selectedConteoId == null)
+            {
+                MessageBox.Show("Selecciona un conteo para finalizar.", "Aviso",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                await _db.ExecProcAsync(
+                    "dbo.usp_Conteos_Finalizar",
+                    new SqlParameter("@ConteoID", SqlDbType.Int) { Value = _selectedConteoId.Value }
+                );
+
+                await CargarGridAsync();
+                ReselectById(_selectedConteoId.Value);
+                MessageBox.Show("Conteo finalizado (fecha fin registrada).", "OK",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al finalizar: " + ex.Message, "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+
+        // 3) Guardar cambios (solo Descripción/Activo del seleccionado)
+        private async Task GuardarCambiosAsync()
+        {
+            if (_selectedConteoId == null)
+            {
+                MessageBox.Show("Selecciona un conteo.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                await _db.ExecAsync(
+                    "EXEC usp_Conteos_Update @ConteoID,@ConteoFechaInicio,@ConteoFechaFin,@Descripcion,@Activo",
+                    new SqlParameter("@ConteoID", _selectedConteoId.Value),
+                    // No alteramos fechas desde UI: mandamos los valores actuales que muestra la fila
+                    new SqlParameter("@ConteoFechaInicio", ParseDate(lblInicioVal.Text)),
+                    new SqlParameter("@ConteoFechaFin", string.IsNullOrWhiteSpace(lblFinVal.Text) || lblFinVal.Text == "-" ? (object)DBNull.Value : ParseDate(lblFinVal.Text)),
+                    new SqlParameter("@Descripcion", txtDescripcion.Text),
+                    new SqlParameter("@Activo", chkActivoUI.Checked ? 1 : 0)
+                );
+
+                await CargarGridAsync();
+                ReselectById(_selectedConteoId.Value);
+                MessageBox.Show("Cambios guardados.", "OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al guardar cambios: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private DateTime ParseDate(string s)
+        {
+            // Intenta DateTime.Parse con seguridad
+            if (DateTime.TryParse(s, out var dt)) return dt;
+            return DateTime.Now; // fallback; no debería pasar si viene del grid
+        }
+
+        // --- Selección/grid ---
 
         private void CargarInputsDeSeleccion()
         {
             if (dgvConteos.CurrentRow == null || dgvConteos.CurrentRow.DataBoundItem == null)
+            {
+                LimpiarInputs();
                 return;
+            }
 
             var rowView = dgvConteos.CurrentRow.DataBoundItem as DataRowView;
-            if (rowView == null) return;
+            if (rowView == null) { LimpiarInputs(); return; }
 
-            try
-            {
-                _selectedConteoId = Convert.ToInt32(rowView["ConteoID"]);
-                lblId.Text = $"ID: {_selectedConteoId}";
+            _selectedConteoId = Convert.ToInt32(rowView["ConteoID"]);
+            lblId.Text = $"ID: {_selectedConteoId}";
 
-                if (rowView["ConteoFechaInicio"] != DBNull.Value)
-                    dtpInicio.Value = Convert.ToDateTime(rowView["ConteoFechaInicio"]);
-                if (rowView["ConteoFechaFin"] != DBNull.Value)
-                    dtpFin.Value = Convert.ToDateTime(rowView["ConteoFechaFin"]);
+            lblInicioVal.Text = rowView["ConteoFechaInicio"] == DBNull.Value ? "-" : Convert.ToDateTime(rowView["ConteoFechaInicio"]).ToString("yyyy-MM-dd HH:mm");
+            lblFinVal.Text = rowView["ConteoFechaFin"] == DBNull.Value ? "-" : Convert.ToDateTime(rowView["ConteoFechaFin"]).ToString("yyyy-MM-dd HH:mm");
 
-                txtDescripcion.Text = rowView["Descripcion"]?.ToString() ?? string.Empty;
-
-                if (rowView["Activo"] != DBNull.Value)
-                    chkActivo.Checked = Convert.ToBoolean(rowView["Activo"]);
-                else
-                    chkActivo.Checked = false;
-            }
-            catch
-            {
-
-
-            }
+            txtDescripcion.Text = rowView["Descripcion"]?.ToString() ?? string.Empty;
+            chkActivoUI.Checked = rowView["Activo"] != DBNull.Value && Convert.ToBoolean(rowView["Activo"]);
         }
 
         private void LimpiarInputs()
@@ -254,10 +238,9 @@ namespace ConteoPhysic
             _selectedConteoId = null;
             lblId.Text = "ID: (nuevo)";
             txtDescripcion.Clear();
-            chkActivo.Checked = false;
-            dtpInicio.Value = DateTime.Now;
-            dtpFin.Value = DateTime.Now;
-
+            chkActivoUI.Checked = false;
+            lblInicioVal.Text = "-";
+            lblFinVal.Text = "-";
             dgvConteos.ClearSelection();
         }
 
@@ -270,40 +253,32 @@ namespace ConteoPhysic
                 return;
 
             var row = dgvConteos.Rows[e.RowIndex];
-            var rowView = row.DataBoundItem as DataRowView;
-            if (rowView == null) return;
+            var rv = row.DataBoundItem as DataRowView;
+            if (rv == null) return;
 
-            int conteoId = Convert.ToInt32(rowView["ConteoID"]);
+            int conteoId = Convert.ToInt32(rv["ConteoID"]);
             bool nuevoValor = Convert.ToBoolean(row.Cells["Activo"].Value ?? false);
 
             try
             {
-                if (nuevoValor)
-                {
-                   
-                    await _db.ExecAsync("EXEC usp_Conteos_SetActivo @ConteoID,@Activo",
-                      new SqlParameter("@ConteoID", conteoId),
-                      new SqlParameter("@Activo", nuevoValor ? 1 : 0)
-                    );
-                }
-                else
-                {
-                    await _db.ExecAsync("EXEC usp_Conteos_SetActivo @ConteoID,@Activo",
-                      new SqlParameter("@ConteoID", conteoId),
-                      new SqlParameter("@Activo", nuevoValor ? 1 : 0)
-                    );
-                }
+                await _db.ExecProcAsync(
+                    "dbo.usp_Conteos_SetActivo",
+                    new SqlParameter("@ConteoID", SqlDbType.Int) { Value = conteoId },
+                    new SqlParameter("@Activo", SqlDbType.Bit) { Value = nuevoValor ? 1 : 0 }
+                );
 
-                int idToReselect = conteoId;
                 await CargarGridAsync();
-                ReselectById(idToReselect);
+                ReselectById(conteoId);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("No se pudo actualizar el estado Activo: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("No se pudo actualizar 'Activo': " + ex.Message, "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
                 await CargarGridAsync();
             }
         }
+
+
 
         private void ReselectById(int conteoId)
         {

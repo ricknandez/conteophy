@@ -41,3 +41,12 @@ C:\Users\Edgar.Pulido\Desktop\LoginADDerikctor\LoginAD_GPI\ConteoPhysic\obj\Debu
 C:\Users\Edgar.Pulido\Desktop\LoginADDerikctor\LoginAD_GPI\ConteoPhysic\obj\Debug\ConteoPh.011A96D5.Up2Date
 C:\Users\Edgar.Pulido\Desktop\LoginADDerikctor\LoginAD_GPI\ConteoPhysic\obj\Debug\ConteoPhysic.exe
 C:\Users\Edgar.Pulido\Desktop\LoginADDerikctor\LoginAD_GPI\ConteoPhysic\obj\Debug\ConteoPhysic.pdb
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.csproj.AssemblyReference.cache
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.FormLogin.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.FormMain.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.Properties.Resources.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.ucAltaConteo.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.ucConteoLogico.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.ucReportes.resources
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.csproj.GenerateResource.cache
+C:\Users\EDGAR PULIDO\Desktop\GPIWork\CONTEOPHY\conteophysic\ConteoPhysic\obj\Debug\ConteoPhysic.csproj.CoreCompileInputs.cache
