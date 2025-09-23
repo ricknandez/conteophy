@@ -113,12 +113,6 @@
     <Compile Include="ucAltaConteo.Designer.cs">
       <DependentUpon>ucAltaConteo.cs</DependentUpon>
     </Compile>
-    <Compile Include="ucConteoLogico.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Include="ucConteoLogico.Designer.cs">
-      <DependentUpon>ucConteoLogico.cs</DependentUpon>
-    </Compile>
     <Compile Include="ucReportes.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -143,9 +137,6 @@
     </Compile>
     <EmbeddedResource Include="ucAltaConteo.resx">
       <DependentUpon>ucAltaConteo.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="ucConteoLogico.resx">
-      <DependentUpon>ucConteoLogico.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="ucReportes.resx">
       <DependentUpon>ucReportes.cs</DependentUpon>

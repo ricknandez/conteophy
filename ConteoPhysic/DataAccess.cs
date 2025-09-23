@@ -124,6 +124,9 @@ namespace ConteoPhysic   // <-- AJUSTA si tu proyecto usa otro namespace
             }
         }
 
+
+
+
         public async Task<object> ScalarProcAsync(string procName, params SqlParameter[] parameters)
         {
             using (var cn = new SqlConnection(_cs))
