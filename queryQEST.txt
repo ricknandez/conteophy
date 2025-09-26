@@ -1,0 +1,567 @@
+/* =======================================================================
+   DEPLOY SPs - ConteoPhysic (PROD-READY)
+   Fecha: 2025-09-25
+   Nota: Script consolidado según uso actual en módulos .NET (ucReportes / ucAlta)
+   ======================================================================= */
+
+SET NOCOUNT ON;
+GO
+
+/* =======================================================================
+   POSIBLES DROPs (REVISAR ANTES DE EJECUTAR)
+   -----------------------------------------------------------------------
+   Descomenta si CONFIRMAS que ya NO se usan en la app.
+   ======================================================================= */
+/*
+-- DROP PROCEDURE dbo.usp_Reporte_FisicoVsAE_AlmLoc;
+-- DROP PROCEDURE dbo.usp_Reporte_FisicoVsAE_AlmLoc_AsOf;
+-- DROP PROCEDURE dbo.usp_Reporte_Consolidado_AlmLoc_Detallado_AsOf;
+-- DROP PROCEDURE dbo.usp_Conteos_Insert;            -- legado
+-- DROP PROCEDURE dbo.usp_Conteos_Update_Legacy;     -- legado (si existiera)
+-- DROP PROCEDURE dbo.usp_Reporte_FisicoVsAE_ItemLote_DEPRECATED; -- legado
+*/
+
+-------------------------------------------------------------------------------
+-- Helpers de normalización numérica (inline en cada SP por compatibilidad)
+-- Reglas usadas:
+--   - Cantidades pueden venir como texto con espacios, coma, punto, signo.
+--   - Aceptamos solo [0-9 . -] tras normalizar (coma->punto, quitar espacios).
+--   - Si no pasa validación => 0 (evita error nvarchar->numeric).
+-------------------------------------------------------------------------------
+
+/* =======================================================================
+   TABLAS (Referencia)
+   -----------------------------------------------------------------------
+   dbo.GPI_Conteos (ConteoID int PK, ConteoFechaInicio datetime null,
+                    ConteoFechaFin datetime null, Descripcion varchar(200),
+                    Activo bit)
+   dbo.GPI_ConteoFisico (ConteoID int, Lote nvarchar, Item nvarchar,
+                         Cantidad nvarchar, Almacen nvarchar, Localidad nvarchar,
+                         Registro datetime (o nvarchar), UsuarioID nvarchar)
+   dbo.GPI_ConteoFisHallazgo (ConteoID int, Item/Lote/Almacen/Localidad/Cantidad/Registro/UsuarioID/Detalle)
+   dbo.AE_ListarLotes ([ID Item], [Nombre Artículo], [U.M.], [Almacén],
+                       [Localidad], [Lote], [Cantidad], [IMA_ItemStatusCode], [Fecha])
+   ======================================================================= */
+
+--------------------------------------------------------------------------------
+-- 1) CONTEOS
+--------------------------------------------------------------------------------
+
+/* Crear conteo: sin fechas; por defecto @Activo = 0 (no registra fechas hasta activar) */
+CREATE OR ALTER PROCEDURE dbo.usp_Conteos_Crear
+  @Descripcion varchar(200),
+  @Activo bit = 0
+AS
+BEGIN
+  SET NOCOUNT ON;
+  SET XACT_ABORT ON;
+
+  BEGIN TRY
+    BEGIN TRAN;
+
+    IF (@Activo = 1)
+      UPDATE dbo.GPI_Conteos SET Activo = 0 WHERE Activo = 1;
+
+    DECLARE @NewID int;
+
+    INSERT INTO dbo.GPI_Conteos (ConteoFechaInicio, ConteoFechaFin, Descripcion, Activo)
+    VALUES (NULL, NULL, @Descripcion, @Activo);
+
+    SET @NewID = SCOPE_IDENTITY();
+
+    COMMIT TRAN;
+    SELECT @NewID AS ConteoID;
+  END TRY
+  BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRAN;
+    THROW;
+  END CATCH
+END
+GO
+
+/* TODO: Confirmar si se usa Update en UI. Si sí, ajustar columnas a actualizar. */
+CREATE OR ALTER PROCEDURE dbo.usp_Conteos_Update
+  @ConteoID int,
+  @Descripcion varchar(200)
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  UPDATE dbo.GPI_Conteos
+     SET Descripcion = @Descripcion
+   WHERE ConteoID = @ConteoID;
+END
+GO
+
+/* Finalizar conteo: pone fecha fin si no existe y desactiva */
+CREATE OR ALTER PROCEDURE dbo.usp_Conteos_Finalizar
+  @ConteoID int
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  UPDATE dbo.GPI_Conteos
+     SET ConteoFechaFin = ISNULL(ConteoFechaFin, GETDATE()),
+         Activo = 0
+   WHERE ConteoID = @ConteoID;
+END
+GO
+
+/* Activar inactivos: regla de uno solo activo
+   @ReiniciarFechas = 1 => (OPCIONAL) si necesitas reiniciar INICIO/FIN al reactivar (por defecto 0) */
+CREATE OR ALTER PROCEDURE dbo.usp_Conteos_SetActivo
+  @ConteoID int,
+  @Activo   bit,
+  @ReiniciarFechas bit = 0   -- TODO: confirma política actual; si no se usa, dejar 0
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  IF (@Activo=1)
+  BEGIN
+    UPDATE dbo.GPI_Conteos SET Activo=0 WHERE ConteoID<>@ConteoID;
+
+    UPDATE dbo.GPI_Conteos
+       SET Activo=1,
+           ConteoFechaInicio = CASE WHEN @ReiniciarFechas=1 THEN GETDATE() ELSE ConteoFechaInicio END,
+           ConteoFechaFin    = CASE WHEN @ReiniciarFechas=1 THEN NULL      ELSE ConteoFechaFin    END
+     WHERE ConteoID=@ConteoID;
+  END
+  ELSE
+  BEGIN
+    UPDATE dbo.GPI_Conteos SET Activo=0 WHERE ConteoID=@ConteoID;
+  END
+END
+GO
+
+/* Listar conteos (para combos) */
+CREATE OR ALTER PROCEDURE dbo.usp_Conteos_List
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  SELECT ConteoID, ConteoFechaInicio, ConteoFechaFin, Descripcion, Activo
+  FROM dbo.GPI_Conteos
+  ORDER BY ConteoID DESC;
+END
+GO
+
+--------------------------------------------------------------------------------
+-- 2) REPORTES A / B (según UI)
+--------------------------------------------------------------------------------
+
+/* A) Resumen del Físico por almacén/localidad/item/lote */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_ConteoResumen
+  @ConteoID int
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  SELECT
+    UPPER(LTRIM(RTRIM(Almacen)))   AS Almacen,
+    UPPER(LTRIM(RTRIM(Localidad))) AS Localidad,
+    UPPER(LTRIM(RTRIM(Item)))      AS Item,
+    UPPER(LTRIM(RTRIM(Lote)))      AS Lote,
+    CAST(SUM(
+      CASE
+        WHEN NULLIF(LTRIM(RTRIM(Cantidad)),'') IS NULL THEN 0
+        WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(Cantidad))) > 0 THEN 0
+        ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+      END
+    ) AS DECIMAL(38,6)) AS Cantidad,
+    MIN(Registro)  AS RegistroPrimero,
+    MAX(Registro)  AS RegistroUltimo
+  FROM dbo.GPI_ConteoFisico
+  WHERE ConteoID=@ConteoID
+  GROUP BY UPPER(LTRIM(RTRIM(Almacen))),
+           UPPER(LTRIM(RTRIM(Localidad))),
+           UPPER(LTRIM(RTRIM(Item))),
+           UPPER(LTRIM(RTRIM(Lote)))
+  ORDER BY Almacen, Localidad, Item, Lote;
+END
+GO
+
+/* B1) Hallazgos Capturados */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_Hallazgos_Capturados
+  @ConteoID int
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  SELECT
+    UPPER(LTRIM(RTRIM(Almacen)))   AS Almacen,
+    UPPER(LTRIM(RTRIM(Localidad))) AS Localidad,
+    UPPER(LTRIM(RTRIM(Item)))      AS Item,
+    UPPER(LTRIM(RTRIM(Lote)))      AS Lote,
+    CASE 
+      WHEN NULLIF(LTRIM(RTRIM(Cantidad)),'') IS NULL THEN 0
+      WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(Cantidad))) > 0 THEN 0
+      ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+    END AS Cantidad,
+    Registro,
+    UsuarioID,
+    ISNULL(NULLIF(LTRIM(RTRIM(Detalle)),''),'HALLAZGO MANUAL') AS Detalle,
+    'HALLAZGO' AS Estado
+  FROM dbo.GPI_ConteoFisHallazgo
+  WHERE ConteoID=@ConteoID;
+END
+GO
+
+/* B2) Hallazgos Detectados (si manejas otra fuente; si no, deja igual estructura o comenta) */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_Hallazgos_Detectados
+  @ConteoID int
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  /* TODO: Si no existe fuente de detectados, devuelve 0 filas para mantener contrato */
+  SELECT
+    CAST(NULL AS nvarchar(100)) AS Almacen,
+    CAST(NULL AS nvarchar(100)) AS Localidad,
+    CAST(NULL AS nvarchar(200)) AS Item,
+    CAST(NULL AS nvarchar(200)) AS Lote,
+    CAST(NULL AS DECIMAL(38,6)) AS Cantidad,
+    CAST(NULL AS datetime)      AS Registro,
+    CAST(NULL AS nvarchar(50))  AS UsuarioID,
+    CAST(NULL AS nvarchar(200)) AS Detalle,
+    CAST('HALLAZGO' AS nvarchar(20)) AS Estado
+  WHERE 1=0;
+END
+GO
+
+/* B3) Unión segura de hallazgos (usada por Reporte B) */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_Hallazgos_Union
+  @ConteoID INT
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  CREATE TABLE #Hallazgos (
+    Almacen   nvarchar(100) NULL,
+    Localidad nvarchar(100) NULL,
+    Item      nvarchar(200) NULL,
+    Lote      nvarchar(200) NULL,
+    Cantidad  decimal(38,6) NULL,
+    Registro  datetime NULL,
+    UsuarioID nvarchar(50) NULL,
+    Detalle   nvarchar(200) NULL,
+    Estado    nvarchar(20)  NOT NULL
+  );
+
+  INSERT INTO #Hallazgos (Almacen,Localidad,Item,Lote,Cantidad,Registro,UsuarioID,Detalle,Estado)
+  EXEC dbo.usp_Reporte_Hallazgos_Capturados @ConteoID=@ConteoID;
+
+  INSERT INTO #Hallazgos (Almacen,Localidad,Item,Lote,Cantidad,Registro,UsuarioID,Detalle,Estado)
+  EXEC dbo.usp_Reporte_Hallazgos_Detectados @ConteoID=@ConteoID;
+
+  SELECT * FROM #Hallazgos
+  ORDER BY Almacen, Localidad, Item, Lote;
+END
+GO
+
+--------------------------------------------------------------------------------
+-- 3) REPORTES BASE (C) por Item/Lote con Corte (As-Of) y sin Corte
+--------------------------------------------------------------------------------
+
+/* Base sin corte (útil como fallback / pruebas) */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_FisicoVsAE_ItemLote
+  @ConteoID int
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  WITH Fisico AS (
+    SELECT
+      UPPER(LTRIM(RTRIM(Item))) AS Item,
+      UPPER(LTRIM(RTRIM(Lote))) AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM(Cantidad)),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(Cantidad))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadFisica
+    FROM dbo.GPI_ConteoFisico
+    WHERE ConteoID=@ConteoID
+    GROUP BY UPPER(LTRIM(RTRIM(Item))), UPPER(LTRIM(RTRIM(Lote)))
+  ),
+  AE AS (
+    SELECT
+      UPPER(LTRIM(RTRIM([ID Item]))) AS Item,
+      UPPER(LTRIM(RTRIM([Lote])))    AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM([Cantidad])),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM([Cantidad]))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM([Cantidad])), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadAE
+    FROM dbo.AE_ListarLotes
+    GROUP BY UPPER(LTRIM(RTRIM([ID Item]))), UPPER(LTRIM(RTRIM([Lote])))
+  )
+  SELECT
+    COALESCE(F.Item, A.Item) AS Item,
+    COALESCE(F.Lote, A.Lote) AS Lote,
+    ISNULL(F.CantidadFisica,0) AS CantidadFisica,
+    ISNULL(A.CantidadAE,0)     AS CantidadAE,
+    CASE
+      WHEN ISNULL(F.CantidadFisica,0) = ISNULL(A.CantidadAE,0) THEN 'OK'
+      WHEN ISNULL(F.CantidadFisica,0) < ISNULL(A.CantidadAE,0) THEN 'FALTANTE'
+      ELSE 'SOBRANTE'
+    END AS Estado
+  FROM Fisico F
+  FULL OUTER JOIN AE A ON F.Item=A.Item AND F.Lote=A.Lote
+  ORDER BY Item, Lote;
+END
+GO
+
+/* Base con corte (As-Of INICIO/FIN) usando fechas del conteo y AE.Fecha */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_FisicoVsAE_ItemLote_AsOf
+  @ConteoID int,
+  @AsOf     varchar(10) = 'FIN'  -- 'INICIO' | 'FIN'
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  DECLARE @Ini DATETIME, @Fin DATETIME, @Corte DATETIME;
+  SELECT @Ini=ConteoFechaInicio, @Fin=ConteoFechaFin FROM dbo.GPI_Conteos WHERE ConteoID=@ConteoID;
+
+  SET @AsOf  = UPPER(LTRIM(RTRIM(COALESCE(@AsOf,'FIN'))));
+  SET @Corte = CASE WHEN @AsOf='INICIO' THEN @Ini ELSE @Fin END;
+
+  WITH Fisico AS (
+    SELECT
+      UPPER(LTRIM(RTRIM(Item))) AS Item,
+      UPPER(LTRIM(RTRIM(Lote))) AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM(Cantidad)),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(Cantidad))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadFisica
+    FROM dbo.GPI_ConteoFisico
+    WHERE ConteoID=@ConteoID
+    GROUP BY UPPER(LTRIM(RTRIM(Item))), UPPER(LTRIM(RTRIM(Lote)))
+  ),
+  AE AS (
+    SELECT
+      UPPER(LTRIM(RTRIM([ID Item]))) AS Item,
+      UPPER(LTRIM(RTRIM([Lote])))    AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM([Cantidad])),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM([Cantidad]))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM([Cantidad])), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadAE
+    FROM dbo.AE_ListarLotes
+    WHERE (@Corte IS NULL) OR ([Fecha] IS NULL OR (ISDATE([Fecha])=1 AND CONVERT(datetime,[Fecha])<=@Corte))
+    GROUP BY UPPER(LTRIM(RTRIM([ID Item]))), UPPER(LTRIM(RTRIM([Lote])))
+  )
+  SELECT
+    COALESCE(F.Item, A.Item) AS Item,
+    COALESCE(F.Lote, A.Lote) AS Lote,
+    ISNULL(F.CantidadFisica,0) AS CantidadFisica,
+    ISNULL(A.CantidadAE,0)     AS CantidadAE,
+    CASE
+      WHEN ISNULL(F.CantidadFisica,0) = ISNULL(A.CantidadAE,0) THEN 'OK'
+      WHEN ISNULL(F.CantidadFisica,0) < ISNULL(A.CantidadAE,0) THEN 'FALTANTE'
+      ELSE 'SOBRANTE'
+    END AS Estado
+  FROM Fisico F
+  FULL OUTER JOIN AE A ON F.Item=A.Item AND F.Lote=A.Lote
+  ORDER BY Item, Lote;
+END
+GO
+
+--------------------------------------------------------------------------------
+-- 4) CONSOLIDADO (C) FINAL por Item/Lote + Hallazgos + As-Of
+--     *Este es el que usa la UI para el Reporte C*
+--------------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_Consolidado_ItemLote_AsOf
+  @ConteoID INT,
+  @AsOf     VARCHAR(10) = 'FIN'   -- 'INICIO' | 'FIN'
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  DECLARE @Ini DATETIME, @Fin DATETIME, @Corte DATETIME;
+  SELECT @Ini=ConteoFechaInicio, @Fin=ConteoFechaFin FROM dbo.GPI_Conteos WHERE ConteoID=@ConteoID;
+  SET @AsOf  = UPPER(LTRIM(RTRIM(COALESCE(@AsOf,'FIN'))));
+  SET @Corte = CASE WHEN @AsOf='INICIO' THEN @Ini ELSE @Fin END;
+
+  WITH Fisico AS (
+    SELECT
+      UPPER(LTRIM(RTRIM(Item))) AS Item,
+      UPPER(LTRIM(RTRIM(Lote))) AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM(Cantidad)),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(Cantidad))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadFisica
+    FROM dbo.GPI_ConteoFisico
+    WHERE ConteoID=@ConteoID
+    GROUP BY UPPER(LTRIM(RTRIM(Item))), UPPER(LTRIM(RTRIM(Lote)))
+  ),
+  AE AS (
+    SELECT
+      UPPER(LTRIM(RTRIM([ID Item]))) AS Item,
+      UPPER(LTRIM(RTRIM([Lote])))    AS Lote,
+      CAST(SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM([Cantidad])),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM([Cantidad]))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM([Cantidad])), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS DECIMAL(38,6)) AS CantidadAE
+    FROM dbo.AE_ListarLotes
+    WHERE (@Corte IS NULL) OR ([Fecha] IS NULL OR (ISDATE([Fecha])=1 AND CONVERT(datetime,[Fecha])<=@Corte))
+    GROUP BY UPPER(LTRIM(RTRIM([ID Item]))), UPPER(LTRIM(RTRIM([Lote])))
+  )
+  SELECT *
+  FROM (
+    -- Principal (OK/FALTANTE/SOBRANTE)
+    SELECT
+      COALESCE(F.Item, A.Item)    AS Item,
+      COALESCE(F.Lote, A.Lote)    AS Lote,
+      ISNULL(F.CantidadFisica,0)  AS CantidadFisica,
+      ISNULL(A.CantidadAE,0)      AS CantidadAE,
+      CAST(NULL AS NVARCHAR(200)) AS Detalle,
+      CASE
+        WHEN ISNULL(F.CantidadFisica,0) = ISNULL(A.CantidadAE,0)
+             AND F.Item IS NOT NULL AND A.Item IS NOT NULL THEN 'OK'
+        WHEN ISNULL(F.CantidadFisica,0) < ISNULL(A.CantidadAE,0) THEN 'FALTANTE'
+        WHEN ISNULL(F.CantidadFisica,0) > ISNULL(A.CantidadAE,0) THEN 'SOBRANTE'
+        ELSE 'OK'
+      END AS Estado
+    FROM Fisico F
+    FULL OUTER JOIN AE A ON F.Item=A.Item AND F.Lote=A.Lote
+
+    UNION ALL
+
+    -- Hallazgos (capturados)
+    SELECT
+      UPPER(LTRIM(RTRIM(h.Item))) AS Item,
+      UPPER(LTRIM(RTRIM(h.Lote))) AS Lote,
+      CASE 
+        WHEN NULLIF(LTRIM(RTRIM(h.Cantidad)),'') IS NULL THEN 0
+        WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(h.Cantidad))) > 0 THEN 0
+        ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(h.Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+      END AS CantidadFisica,
+      CAST(NULL AS DECIMAL(38,6)) AS CantidadAE,
+      ISNULL(NULLIF(LTRIM(RTRIM(h.Detalle)),''),'HALLAZGO MANUAL') AS Detalle,
+      'HALLAZGO' AS Estado
+    FROM dbo.GPI_ConteoFisHallazgo h
+    WHERE h.ConteoID = @ConteoID
+  ) R
+  ORDER BY
+    CASE R.Estado WHEN 'OK' THEN 1 WHEN 'HALLAZGO' THEN 2 WHEN 'FALTANTE' THEN 3 ELSE 4 END,
+    R.Item, R.Lote;
+END
+GO
+
+--------------------------------------------------------------------------------
+-- 5) REPO C Alterno (Confirmación) por Clave completa (Item/Lote/Almacén/Localidad)
+--    Útil si más adelante decides cruzar a nivel de ubicación (opcional)
+--------------------------------------------------------------------------------
+/* TODO: si NO piensas usar este alterno, puedes comentarlo o dejarlo para auditoría. */
+CREATE OR ALTER PROCEDURE dbo.usp_Reporte_C_Confirmacion
+  @ConteoID INT
+AS
+BEGIN
+  SET NOCOUNT ON;
+
+  WITH Fisico AS (
+    SELECT
+      @ConteoID AS ConteoID,
+      UPPER(LTRIM(RTRIM(f.Item)))      AS Item,
+      UPPER(LTRIM(RTRIM(f.Lote)))      AS Lote,
+      UPPER(LTRIM(RTRIM(f.Almacen)))   AS Almacen,
+      UPPER(LTRIM(RTRIM(f.Localidad))) AS Localidad,
+      SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM(f.Cantidad)),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(f.Cantidad))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(f.Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS CantidadFisica,
+      MIN(f.Registro)  AS Registro,
+      MAX(f.UsuarioID) AS UsuarioID
+    FROM dbo.GPI_ConteoFisico f
+    WHERE f.ConteoID=@ConteoID
+    GROUP BY f.Item, f.Lote, f.Almacen, f.Localidad
+  ),
+  AE AS (
+    SELECT
+      UPPER(LTRIM(RTRIM([ID Item])))   AS Item,
+      UPPER(LTRIM(RTRIM([Lote])))      AS Lote,
+      UPPER(LTRIM(RTRIM([Almacén])))   AS Almacen,
+      UPPER(LTRIM(RTRIM([Localidad]))) AS Localidad,
+      SUM(
+        CASE
+          WHEN NULLIF(LTRIM(RTRIM([Cantidad])),'') IS NULL THEN 0
+          WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM([Cantidad]))) > 0 THEN 0
+          ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM([Cantidad])), '.', ''), ',', '.') AS DECIMAL(38,6))
+        END
+      ) AS CantidadAE
+    FROM dbo.AE_ListarLotes
+    GROUP BY [ID Item], [Lote], [Almacén], [Localidad]
+  )
+  SELECT *
+  FROM (
+    SELECT
+      COALESCE(F.ConteoID, 0)            AS ConteoID,
+      COALESCE(F.Item, A.Item)           AS Item,
+      COALESCE(F.Lote, A.Lote)           AS Lote,
+      COALESCE(F.Almacen, A.Almacen)     AS Almacen,
+      COALESCE(F.Localidad, A.Localidad) AS Localidad,
+      ISNULL(F.CantidadFisica, 0)        AS CantidadFisica,
+      ISNULL(A.CantidadAE, 0)            AS CantidadAE,
+      F.Registro,
+      F.UsuarioID,
+      CAST(NULL AS nvarchar(200))        AS Detalle,
+      CASE
+        WHEN ISNULL(F.CantidadFisica,0) = ISNULL(A.CantidadAE,0)
+             AND F.Item IS NOT NULL AND A.Item IS NOT NULL THEN 'OK'
+        WHEN ISNULL(F.CantidadFisica,0) < ISNULL(A.CantidadAE,0) THEN 'FALTANTE'
+        WHEN ISNULL(F.CantidadFisica,0) > ISNULL(A.CantidadAE,0) THEN 'SOBRANTE'
+        ELSE 'OK'
+      END AS Estado
+    FROM Fisico F
+    FULL OUTER JOIN AE A
+      ON F.Item=A.Item AND F.Lote=A.Lote
+     AND F.Almacen=A.Almacen AND F.Localidad=A.Localidad
+
+    UNION ALL
+
+    SELECT
+      @ConteoID                            AS ConteoID,
+      UPPER(LTRIM(RTRIM(h.Item)))          AS Item,
+      UPPER(LTRIM(RTRIM(h.Lote)))          AS Lote,
+      UPPER(LTRIM(RTRIM(h.Almacen)))       AS Almacen,
+      UPPER(LTRIM(RTRIM(h.Localidad)))     AS Localidad,
+      CASE 
+        WHEN NULLIF(LTRIM(RTRIM(h.Cantidad)),'') IS NULL THEN 0
+        WHEN PATINDEX('%[^0-9\.,-]%', LTRIM(RTRIM(h.Cantidad))) > 0 THEN 0
+        ELSE CAST(REPLACE(REPLACE(LTRIM(RTRIM(h.Cantidad)), '.', ''), ',', '.') AS DECIMAL(38,6))
+      END                                   AS CantidadFisica,
+      CAST(NULL AS DECIMAL(38,6))           AS CantidadAE,
+      h.Registro,
+      h.UsuarioID,
+      ISNULL(NULLIF(LTRIM(RTRIM(h.Detalle)),''),'HALLAZGO MANUAL') AS Detalle,
+      'HALLAZGO'                            AS Estado
+    FROM dbo.GPI_ConteoFisHallazgo h
+    WHERE h.ConteoID = @ConteoID
+  ) R
+  ORDER BY
+    CASE R.Estado WHEN 'OK' THEN 1 WHEN 'HALLAZGO' THEN 2 WHEN 'FALTANTE' THEN 3 ELSE 4 END,
+    R.Item, R.Lote, R.Almacen, R.Localidad;
+END
+GO
+
+/* =======================================================================
+   FIN DEL SCRIPT
+   ======================================================================= */

@@ -17,6 +17,7 @@ namespace ConteoPhysic
         private DataGridView dgv;
         //private Button btnRefrescar;
 
+        private Label lblVistaActual;
 
         protected override void Dispose(bool disposing)
         {
@@ -40,6 +41,19 @@ namespace ConteoPhysic
             ((System.ComponentModel.ISupportInitialize)(this.dgv)).BeginInit();
             this.SuspendLayout();
             // 
+            // lblVistaActual
+            // lblVistaActual
+            this.lblVistaActual = new System.Windows.Forms.Label();
+            this.lblVistaActual.AutoSize = true;
+            this.lblVistaActual.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.lblVistaActual.ForeColor = System.Drawing.Color.DimGray;
+            this.lblVistaActual.Margin = new System.Windows.Forms.Padding(12, 8, 0, 0);
+            this.lblVistaActual.Name = "lblVistaActual";
+            this.lblVistaActual.Size = new System.Drawing.Size(160, 15);
+            this.lblVistaActual.TabIndex = 1000;
+            this.lblVistaActual.Text = "Vista: (sin generar todavía)";
+            this.topPanel.Controls.Add(this.lblVistaActual);
+
             // topPanel
             // 
             this.topPanel.AutoScroll = true;

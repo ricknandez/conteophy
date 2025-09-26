@@ -231,11 +231,16 @@ namespace ConteoPhysic
             _mode = FormMode.Crear;
             _selectedConteoId = null;
             txtDescripcion.Clear();
-            chkActivoUI.Checked = false;
+         //GGGGG //  chkActivoUI.Checked = false;
             dgvConteos.ClearSelection();
             btnCrearGuardar.Text = "Crear";
             btnFinalizar.Enabled = false;
             PintarYActualizarBotones();
+
+            txtDescripcion.BackColor = lblDescripcionHint.Visible ? Color.MistyRose : SystemColors.Window;
+
+            lblDescripcionHint.Visible = false;
+
         }
 
         private void CargarInputsDeSeleccion()
@@ -243,6 +248,8 @@ namespace ConteoPhysic
             var rv = dgvConteos.CurrentRow?.DataBoundItem as DataRowView;
             if (rv == null)
             {
+                lblDescripcionHint.Visible = false;
+
                 if (_mode != FormMode.Crear)
                 {
                     _mode = FormMode.Idle;
@@ -300,18 +307,26 @@ namespace ConteoPhysic
             {
                 dgvConteos.ClearSelection();
                 var desc = (txtDescripcion.Text ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(desc))
-                    desc = $"Conteo {DateTime.Now:yyyy-MM-dd HH:mm}";
 
+                // 1) Obligatorio
+                if (string.IsNullOrWhiteSpace(desc))
+                {
+                    lblDescripcionHint.Visible = true;
+                    txtDescripcion.Focus();
+                    return;
+                }
+                lblDescripcionHint.Visible = false;
+
+                // 2) Antiduplicados (bloquea)
                 if (await DescripcionExisteAsync(desc))
                 {
-                    var rdup = MessageBox.Show(
-                        "Ya existe un conteo con la misma descripción.\n¿Deseas continuar y crear de todos modos?",
-                        "Descripción duplicada", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (rdup == DialogResult.No) return;
+                    MessageBox.Show("Ya existe un conteo con esa descripción. Cambia la descripción.",
+                        "Descripción duplicada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtDescripcion.Focus();
+                    return;
                 }
 
-                // SP de creación (sin fechas, inactivo por defecto @Activo=0)
+                // 3) SP creación (sin fechas, inactivo por defecto)
                 var newIdObj = await _db.ScalarProcAsync(
                     "dbo.usp_Conteos_Crear",
                     new SqlParameter("@Descripcion", SqlDbType.VarChar, 200) { Value = desc },
@@ -322,7 +337,8 @@ namespace ConteoPhysic
                 await CargarGridAsync();
                 ReselectById(newId);
 
-                if (chkActivoUI.Checked) // activar ahora si usuario tildó
+                // Activación opcional (si usuario marcó Activo antes de crear)
+                if (chkActivoUI.Checked)
                     await EnsureActivationStateAsync(newId, activate: true);
 
                 _mode = FormMode.Editar;
@@ -343,6 +359,7 @@ namespace ConteoPhysic
             }
         }
 
+
         private async Task GuardarCambiosAsync()
         {
             if (_selectedConteoId == null)
@@ -356,23 +373,32 @@ namespace ConteoPhysic
             try
             {
                 var desc = (txtDescripcion.Text ?? string.Empty).Trim();
+
+                // 1) Obligatorio
+                if (string.IsNullOrWhiteSpace(desc))
+                {
+                    lblDescripcionHint.Visible = true;
+                    txtDescripcion.Focus();
+                    return;
+                }
+                lblDescripcionHint.Visible = false;
+
+                // 2) Antiduplicados (excluyendo el mismo id)
                 if (await DescripcionExisteAsync(desc, _selectedConteoId))
                 {
-                    var rdup = MessageBox.Show(
-                        "Ya existe un conteo con esa descripción.\n¿Deseas continuar de todos modos?",
-                        "Descripción duplicada", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (rdup == DialogResult.No) return;
+                    MessageBox.Show("Ya existe un conteo con esa descripción. Cambia la descripción.",
+                        "Descripción duplicada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtDescripcion.Focus();
+                    return;
                 }
 
-                await _db.ExecAsync(@"
-                    UPDATE dbo.GPI_Conteos
-                       SET Descripcion=@Descripcion, Activo=@Activo
-                     WHERE ConteoID=@ConteoID;",
-                    new SqlParameter("@Descripcion", SqlDbType.VarChar, 200) { Value = desc },
-                    new SqlParameter("@Activo", SqlDbType.Bit) { Value = chkActivoUI.Checked ? 1 : 0 },
-                    new SqlParameter("@ConteoID", SqlDbType.Int) { Value = _selectedConteoId.Value }
+                // 3) SP Update (respetando tus SP)
+                await _db.ExecProcAsync("dbo.usp_Conteos_Update",
+                    new SqlParameter("@ConteoID", SqlDbType.Int) { Value = _selectedConteoId.Value },
+                    new SqlParameter("@Descripcion", SqlDbType.VarChar, 200) { Value = desc }
                 );
 
+                // 4) Estado Activo (usa EnsureActivationStateAsync)
                 await EnsureActivationStateAsync(_selectedConteoId.Value, activate: chkActivoUI.Checked);
 
                 await CargarGridAsync();
@@ -390,6 +416,7 @@ namespace ConteoPhysic
                 SetBusy(false);
             }
         }
+
 
         private static bool EsSinInicio(object v)
         {

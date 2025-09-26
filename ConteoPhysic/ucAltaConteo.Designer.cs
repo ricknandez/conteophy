@@ -16,6 +16,10 @@ namespace ConteoPhysic
         private Label lblDescripcion;
         private Panel topBar;
 
+        // Declaración (arriba con el resto)
+        private Label lblDescripcionHint;
+
+
         // NUEVOS / RENOMBRADOS
         private Button btnNuevo;
         private Button btnCrearGuardar;  // ← fusión Crear/Guardar
@@ -70,6 +74,27 @@ namespace ConteoPhysic
             this.btnFinalizar.TabIndex = 6;
             this.btnFinalizar.Text = "Finalizar Conteo";
             // 
+
+
+
+            // lblDescripcionHint (leyenda obligatoria)
+            this.lblDescripcionHint = new System.Windows.Forms.Label();
+            this.lblDescripcionHint.AutoSize = true;
+            this.lblDescripcionHint.ForeColor = System.Drawing.Color.Firebrick;
+            this.lblDescripcionHint.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Regular);
+            this.lblDescripcionHint.Location = new System.Drawing.Point(109, 41); // justo debajo del textbox
+            this.lblDescripcionHint.Name = "lblDescripcionHint";
+            this.lblDescripcionHint.Size = new System.Drawing.Size(180, 13);
+            this.lblDescripcionHint.TabIndex = 14;
+            this.lblDescripcionHint.Text = "La descripción es obligatoria.";
+            this.lblDescripcionHint.Visible = false;
+
+            // Asegúrate de agregarlo al panel topBar
+            this.topBar.Controls.Add(this.lblDescripcionHint);
+
+
+
+
             // chkActivoUI
             // 
             this.chkActivoUI.Location = new System.Drawing.Point(479, 17);

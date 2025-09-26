@@ -15,6 +15,11 @@ namespace ConteoPhysic
         private readonly DataAccess _db;
         private bool _isInitializing = false;
 
+        // === Estado de la vista actual ===
+        private string _currentReportKey = null;     // "A" | "B" | "C"
+        private string _currentReportName = null;    // "CONTEO" | "HALLAZGOS" | "CONSOLIDADO"
+
+
         // === Estado ===
         private int _genRequestCounter = 0;
         private bool _isGenerating = false;
@@ -38,6 +43,9 @@ namespace ConteoPhysic
             btnRefrescar.Click += async (s, e) => await RefrescarUIAsync();
 
             dgv.DataBindingComplete += (s, e) => ColorizeRows();
+
+            EnsureReportColumn();
+            FillReportColumn();
         }
 
         // =================== Busy helpers ===================
@@ -132,7 +140,34 @@ namespace ConteoPhysic
                 }
             }
         }
+        /// <summary>
+        private void EnsureReportColumn()
+        {
+            const string colName = "Reporte";
+            if (!dgv.Columns.Contains(colName))
+            {
+                var col = new DataGridViewTextBoxColumn
+                {
+                    Name = colName,
+                    HeaderText = "Reporte",
+                    ReadOnly = true
+                };
+                dgv.Columns.Insert(0, col);
+            }
+            dgv.Columns[colName].DisplayIndex = 0;
+        }
 
+        private void FillReportColumn()
+        {
+            var value = _currentReportName ?? "";
+            foreach (DataGridViewRow r in dgv.Rows)
+            {
+                if (!r.IsNewRow)
+                    r.Cells["Reporte"].Value = value;
+            }
+        }
+        /// </summary>
+        /// <param name="busy"></param>
         private void RaiseBusy(bool busy)
         {
             if (_isBusyGlobal == busy) return;
@@ -309,6 +344,11 @@ namespace ConteoPhysic
             dgv.Columns.Clear();
 
             _isInitializing = false;
+
+            _currentReportKey = null;
+            _currentReportName = null;
+            UpdateVistaActualLabel();
+
         }
 
         // === Conteos en combo: [ID, Descripción] ===
@@ -381,6 +421,12 @@ namespace ConteoPhysic
 
                 int myReq = ++_genRequestCounter;
                 int conteoId = Convert.ToInt32(cboConteo.SelectedValue);
+
+                // 0=A, 1=B, 2=C
+                SetCurrentReport(cboTipo.SelectedIndex == 0 ? "A" :
+                                 cboTipo.SelectedIndex == 1 ? "B" :
+                                 cboTipo.SelectedIndex == 2 ? "C" : null);
+
 
                 switch (cboTipo.SelectedIndex)
                 {
@@ -469,70 +515,7 @@ break;
 
 
 
-        private void ConfigurarGridConsolidadoDetallado()
-        {
-            dgv.Columns.Clear();
-            dgv.AutoGenerateColumns = false;
-
-            // ==== AE ====
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_IDItem", HeaderText = "ID Item (AE)", DataPropertyName = "AE_IDItem", Width = 120 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_NombreArticulo", HeaderText = "Nombre Artículo (AE)", DataPropertyName = "AE_NombreArticulo", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_Almacen", HeaderText = "Almacén (AE)", DataPropertyName = "AE_Almacen", Width = 90 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_Localidad", HeaderText = "Localidad (AE)", DataPropertyName = "AE_Localidad", Width = 90 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_Lote", HeaderText = "Lote (AE)", DataPropertyName = "AE_Lote", Width = 120 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_Cantidad", HeaderText = "Cantidad (AE)", DataPropertyName = "AE_Cantidad", Width = 110, DefaultCellStyle = new DataGridViewCellStyle { Format = "#,##0.###", Alignment = DataGridViewContentAlignment.MiddleRight } });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AE_IMA_ItemStatusCode", HeaderText = "Status (AE)", DataPropertyName = "AE_IMA_ItemStatusCode", Width = 110 });
-
-            // ==== FÍSICO ====
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_ConteoID", HeaderText = "ConteoID (Fis)", DataPropertyName = "Fis_ConteoID", Width = 90 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Item", HeaderText = "Item (Fis)", DataPropertyName = "Fis_Item", Width = 120 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Lote", HeaderText = "Lote (Fis)", DataPropertyName = "Fis_Lote", Width = 120 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Cantidad", HeaderText = "Cantidad (Fis)", DataPropertyName = "Fis_Cantidad", Width = 110, DefaultCellStyle = new DataGridViewCellStyle { Format = "#,##0.###", Alignment = DataGridViewContentAlignment.MiddleRight } });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Almacen", HeaderText = "Almacén (Fis)", DataPropertyName = "Fis_Almacen", Width = 90 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Localidad", HeaderText = "Localidad (Fis)", DataPropertyName = "Fis_Localidad", Width = 90 });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_Registro", HeaderText = "Registro (Fis)", DataPropertyName = "Fis_Registro", Width = 140, DefaultCellStyle = new DataGridViewCellStyle { Format = "yyyy-MM-dd HH:mm" } });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Fis_UsuarioID", HeaderText = "UsuarioID (Fis)", DataPropertyName = "Fis_UsuarioID", Width = 90 });
-
-            // ==== DIF / ESTADO ====
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Diferencia", HeaderText = "Diferencia (Fis-AE)", DataPropertyName = "Diferencia", Width = 120, DefaultCellStyle = new DataGridViewCellStyle { Format = "#,##0.###", Alignment = DataGridViewContentAlignment.MiddleRight, Font = new System.Drawing.Font("Segoe UI", 9, System.Drawing.FontStyle.Bold) } });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "Estado", HeaderText = "Estado", DataPropertyName = "Estado", Width = 100, DefaultCellStyle = new DataGridViewCellStyle { Font = new System.Drawing.Font("Segoe UI", 9, System.Drawing.FontStyle.Bold) } });
-
-            dgv.RowHeadersVisible = false;
-            dgv.AllowUserToAddRows = false;
-            dgv.AllowUserToDeleteRows = false;
-            dgv.MultiSelect = false;
-            dgv.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            dgv.AlternatingRowsDefaultCellStyle.BackColor = System.Drawing.Color.FromArgb(245, 248, 250);
-        }
-
-        private void ColorizeConsolidadoDetallado()
-        {
-            foreach (DataGridViewRow r in dgv.Rows)
-            {
-                var estado = (r.Cells["Estado"].Value ?? "").ToString().ToUpperInvariant();
-
-                switch (estado)
-                {
-                    case "OK":
-                        r.DefaultCellStyle.BackColor = System.Drawing.Color.White;
-                        break;
-                    case "HALLAZGO":
-                        r.DefaultCellStyle.BackColor = System.Drawing.Color.LightYellow;
-                        break;
-                    case "FALTANTE":
-                        r.DefaultCellStyle.BackColor = System.Drawing.Color.MistyRose;
-                        break;
-                    case "SOBRANTE":
-                        r.DefaultCellStyle.BackColor = System.Drawing.Color.Honeydew;
-                        break;
-                    default:
-                        r.DefaultCellStyle.BackColor = System.Drawing.Color.White;
-                        break;
-                }
-            }
-        }
-
-
+      
 
 
         // === Refrescar ===
@@ -572,10 +555,16 @@ break;
                 return;
             }
 
+            // Arma nombre amigable
+            string tipo = string.IsNullOrEmpty(_currentReportName) ? "REPORTE" : _currentReportName;
+            string conteoPart = (cboConteo.SelectedValue != null) ? $"_Conteo{cboConteo.SelectedValue}" : "";
+            string ts = DateTime.Now.ToString("yyyyMMdd_HHmm");
+            string suggested = $"{tipo}{conteoPart}_{ts}.xlsx";
+
             using (var sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"Reporte_{DateTime.Now:yyyyMMdd_HHmm}.xlsx"
+                FileName = suggested
             })
             {
                 if (sfd.ShowDialog() == DialogResult.OK)
@@ -599,6 +588,7 @@ break;
                 }
             }
         }
+
 
         // ===== AsOf helpers (SPs existentes) =====
         private async Task<(DateTime? Ini, DateTime? Fin)> GetFechasConteoAsync(int conteoId)
@@ -842,7 +832,24 @@ break;
                     break;
             }
         }
+        private void SetCurrentReport(string key)
+        {
+            _currentReportKey = key;
+            _currentReportName = key == "A" ? "CONTEO"
+                              : key == "B" ? "HALLAZGOS"
+                              : key == "C" ? "CONSOLIDADO"
+                              : null;
 
+            UpdateVistaActualLabel();
+        }
+
+        private void UpdateVistaActualLabel()
+        {
+            if (lblVistaActual == null) return;
+            lblVistaActual.Text = string.IsNullOrEmpty(_currentReportName)
+                ? "Vista: (sin generar todavía)"
+                : $"Vista: {_currentReportName}";
+        }
 
     }
 }
